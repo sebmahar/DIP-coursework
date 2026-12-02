@@ -75,6 +75,13 @@ EE_CREDS = ee.ServiceAccountCredentials(EE_EMAIL, key_data=EE_KEY)
 BURNED_AREA_COLLECTION = 'MODIS/061/MCD64A1'  # Monthly 500m MODIS burned area
 
 
+def _burned_area(image, region):
+    # Total burned area (km^2) within the region for a monthly image
+    area = image.gt(0).multiply(ee.Image.pixelArea()).divide(1e6)
+    total = area.reduceRegion(ee.Reducer.sum(), region, scale=500, maxPixels=1e10)
+    return ee.Feature(None, {'date': image.date().format('YYYY-MM-dd'), 'burned_km2': total.get('BurnDate')})
+
+
 def load_burned_area_data(start_date: dt.date, end_date: dt.date, bbox=NSW_BBOX):
     ee.Initialize(EE_CREDS, project=EE_PROJECT)
     region = ee.Geometry.Rectangle(list(bbox))
@@ -83,13 +90,7 @@ def load_burned_area_data(start_date: dt.date, end_date: dt.date, bbox=NSW_BBOX)
                   .filterDate(str(start_date), str(end_date + dt.timedelta(days=1)))
                   .select('BurnDate'))
 
-    # Total burned area (km^2) within the region for each monthly image
-    def _burned_area(image):
-        area = image.gt(0).multiply(ee.Image.pixelArea()).divide(1e6)
-        total = area.reduceRegion(ee.Reducer.sum(), region, scale=500, maxPixels=1e10)
-        return ee.Feature(None, {'date': image.date().format('YYYY-MM-dd'), 'burned_km2': total.get('BurnDate')})
-
-    features = ee.FeatureCollection(collection.map(_burned_area)).getInfo()['features']
+    features = ee.FeatureCollection(collection.map(lambda image: _burned_area(image, region))).getInfo()['features']
     if not features:
         return pd.DataFrame()
 
