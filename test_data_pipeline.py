@@ -18,7 +18,7 @@ def test_firms_data_fetch():
     end_date = dt.date(2025, 12, 25)
     data = load_firms_data(start_date, end_date)
     assert not data.empty, "FIRMS data fetch returned an empty DataFrame."
-    assert 'latitude' in data.columns and 'longitude' in data.columns, "FIRMS data missing expected columns."
+    assert 'latitude' in data.columns and 'longitude' in data.columns and 'acq_date' in data.columns, "FIRMS data missing expected columns."
 
 def test_ee_initialization():
     try:
@@ -32,3 +32,10 @@ def test_burned_area_data_fetch():
     data = load_burned_area_data(start_date, end_date)
     assert not data.empty, "Burned area data fetch returned an empty DataFrame."
     assert 'date' in data.columns and 'burned_km2' in data.columns, "Burned area data missing expected columns."
+
+def test_temperature_data_fetch():
+    start_date = dt.date(2025, 12, 24)
+    end_date = dt.date(2025, 12, 25)
+    data = load_temperature_data(start_date, end_date)
+    assert not data.empty, "Temperature data fetch returned an empty DataFrame."
+    assert 'date' in data.columns and 't2m_c' in data.columns, "Temperature data missing expected columns."
