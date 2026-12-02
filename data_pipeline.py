@@ -98,7 +98,7 @@ def load_burned_area_data(start_date: dt.date, end_date: dt.date, bbox=NSW_BBOX)
     df['date'] = pd.to_datetime(df['date'])
     return df
 
-# Next, MERRA-2 air temperature data (also via Google Earth Engine). 
+# Next, MERRA-2 air temperature data (also via Google Earth Engine)
 # I'm using this instead of GLDAS because I think air temperature is far more relevant than surface.
 
 MERRA2_COLLECTION = 'NASA/GSFC/MERRA/slv/2'  # Hourly ~50km MERRA-2 single-level diagnostics
@@ -129,6 +129,38 @@ def load_temperature_data(start_date: dt.date, end_date: dt.date, bbox=NSW_BBOX)
     df = pd.DataFrame([f['properties'] for f in features])
     df['date'] = pd.to_datetime(df['date'])
     df['t2m_c'] = df['t2m_k'] - 273.15
+    return df
+
+# Next, IMERG rainfall data (also via google earth engine)
+
+IMERG_COLLECTION = 'NASA/GPM_L3/IMERG_V07'  # Half-hourly 10km precipitation
+
+
+def _daily_rainfall(day_offset, start, region):
+    # Mean rainfall (mm/day) over the region for one day
+    day = start.advance(day_offset, 'day')
+    image = (ee.ImageCollection(IMERG_COLLECTION)
+             .filterDate(day, day.advance(1, 'day'))
+             .select('precipitation')
+             .mean()
+             .multiply(24))  # mm/hr to daily total (mm)
+    mean = image.reduceRegion(ee.Reducer.mean(), region, scale=10000)
+    return ee.Feature(None, {'date': day.format('YYYY-MM-dd'), 'rain_mm': mean.get('precipitation')})
+
+
+def load_rainfall_data(start_date: dt.date, end_date: dt.date, bbox=NSW_BBOX):
+    ee.Initialize(EE_CREDS, project=EE_PROJECT)
+    region = ee.Geometry.Rectangle(list(bbox))
+    start = ee.Date(str(start_date))
+    n_days = (end_date - start_date).days + 1
+
+    days = ee.List.sequence(0, n_days - 1)
+    features = ee.FeatureCollection(days.map(lambda d: _daily_rainfall(d, start, region))).getInfo()['features']
+    if not features:
+        return pd.DataFrame()
+
+    df = pd.DataFrame([f['properties'] for f in features])
+    df['date'] = pd.to_datetime(df['date'])
     return df
 
 

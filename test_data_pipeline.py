@@ -39,3 +39,10 @@ def test_temperature_data_fetch():
     data = load_temperature_data(start_date, end_date)
     assert not data.empty, "Temperature data fetch returned an empty DataFrame."
     assert 'date' in data.columns and 't2m_c' in data.columns, "Temperature data missing expected columns."
+
+def test_rainfall_data_fetch():
+    start_date = dt.date(2025, 12, 24)
+    end_date = dt.date(2025, 12, 25)
+    data = load_rainfall_data(start_date, end_date)
+    assert not data.empty, "Rainfall data fetch returned an empty DataFrame."
+    assert 'date' in data.columns and 'rain_mm' in data.columns, "Rainfall data missing expected columns."
