@@ -1,0 +1,34 @@
+import requests
+import os
+from dotenv import load_dotenv
+import datetime as dt
+import ee
+from data_pipeline import *
+
+load_dotenv()
+firms_map_key = str(os.getenv('FIRMS_MAP_KEY'))
+
+def test_firms_api_key():
+    url = "https://firms.modaps.eosdis.nasa.gov/mapserver/mapkey_status/?MAP_KEY=" + firms_map_key
+    response = requests.get(url)
+    assert response.status_code == 200, "API key is invalid or request failed."
+
+def test_firms_data_fetch():
+    start_date = dt.date(2025, 12, 24)
+    end_date = dt.date(2025, 12, 25)
+    data = load_firms_data(start_date, end_date)
+    assert not data.empty, "FIRMS data fetch returned an empty DataFrame."
+    assert 'latitude' in data.columns and 'longitude' in data.columns, "FIRMS data missing expected columns."
+
+def test_ee_initialization():
+    try:
+        ee.Initialize(EE_CREDS, project=EE_PROJECT)
+    except Exception as e:
+        assert False, f"Earth Engine initialization failed: {e}"
+
+def test_burned_area_data_fetch():
+    start_date = dt.date(2025, 10, 1)
+    end_date = dt.date(2025, 12, 31)
+    data = load_burned_area_data(start_date, end_date)
+    assert not data.empty, "Burned area data fetch returned an empty DataFrame."
+    assert 'date' in data.columns and 'burned_km2' in data.columns, "Burned area data missing expected columns."

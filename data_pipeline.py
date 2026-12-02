@@ -1,0 +1,100 @@
+import pandas as pd
+import geopandas as gpd
+import numpy as np
+import datetime as dt
+import io
+import requests
+import os
+from dotenv import load_dotenv
+import json
+import ee
+
+
+load_dotenv()
+
+# FIRMS wildfire data first
+
+firms_api_url = 'https://firms.modaps.eosdis.nasa.gov/api'
+firms_map_key = os.getenv('FIRMS_MAP_KEY')
+
+FIRMS_SOURCES = [
+ 'MODIS_SP', 'VIIRS_SNPP_SP', 'VIIRS_NOAA20_SP', 'VIIRS_NOAA21_SP'
+] # Relevant sources for Australia. Each also has a NRT (near real-time) version, which could be included later.
+
+FIRMS_MAX_DAY_RANGE = 5  # API limit on days per request
+
+# New South Wales bounding box (overruns - need polygon test later)
+NSW_BBOX = (140.99, -37.51, 153.64, -28.15)
+
+
+def _fetch_firms_chunk(source: str, bbox: tuple, day_range: int, date: dt.date):
+    area = ','.join(str(c) for c in bbox)
+    url = f"{firms_api_url}/area/csv/{firms_map_key}/{source}/{area}/{day_range}/{date:%Y-%m-%d}"
+    response = requests.get(url, timeout=60)
+    response.raise_for_status()
+    text = response.text
+
+    return pd.read_csv(io.StringIO(text))
+
+
+def load_firms_data(start_date: dt.date, end_date: dt.date, source='all', bbox=NSW_BBOX):
+
+    if source == 'all':
+        sources = FIRMS_SOURCES
+    elif isinstance(source, str):
+        sources = [source]
+    else:
+        raise ValueError("Invalid FIRMS source!")
+
+    frames = []
+    for src in sources:
+        # Split the date range into chunks of at most FIRMS_MAX_DAY_RANGE days
+        chunk_start = start_date
+        while chunk_start <= end_date:
+            day_range = min(FIRMS_MAX_DAY_RANGE, (end_date - chunk_start).days + 1)
+            chunk = _fetch_firms_chunk(src, bbox, day_range, chunk_start)
+            if not chunk.empty:
+                chunk['source'] = src
+                frames.append(chunk)
+            chunk_start += dt.timedelta(days=day_range)
+
+    if not frames:
+        return pd.DataFrame()
+
+    df = pd.concat(frames, ignore_index=True)
+    df['acq_date'] = pd.to_datetime(df['acq_date'])
+    return df
+
+# Next, Google earth engine burned area data.
+
+EE_KEY = os.environ["EE_KEY_JSON"]
+EE_EMAIL = json.loads(EE_KEY)["client_email"]
+EE_PROJECT = json.loads(EE_KEY)["project_id"]
+EE_CREDS = ee.ServiceAccountCredentials(EE_EMAIL, key_data=EE_KEY)
+
+BURNED_AREA_COLLECTION = 'MODIS/061/MCD64A1'  # Monthly 500m MODIS burned area
+
+
+def load_burned_area_data(start_date: dt.date, end_date: dt.date, bbox=NSW_BBOX):
+    ee.Initialize(EE_CREDS, project=EE_PROJECT)
+    region = ee.Geometry.Rectangle(list(bbox))
+
+    collection = (ee.ImageCollection(BURNED_AREA_COLLECTION)
+                  .filterDate(str(start_date), str(end_date + dt.timedelta(days=1)))
+                  .select('BurnDate'))
+
+    # Total burned area (km^2) within the region for each monthly image
+    def _burned_area(image):
+        area = image.gt(0).multiply(ee.Image.pixelArea()).divide(1e6)
+        total = area.reduceRegion(ee.Reducer.sum(), region, scale=500, maxPixels=1e10)
+        return ee.Feature(None, {'date': image.date().format('YYYY-MM-dd'), 'burned_km2': total.get('BurnDate')})
+
+    features = ee.FeatureCollection(collection.map(_burned_area)).getInfo()['features']
+    if not features:
+        return pd.DataFrame()
+
+    df = pd.DataFrame([f['properties'] for f in features])
+    df['date'] = pd.to_datetime(df['date'])
+    return df
+
+
