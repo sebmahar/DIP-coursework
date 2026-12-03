@@ -105,14 +105,15 @@ MERRA2_COLLECTION = 'NASA/GSFC/MERRA/slv/2'  # Hourly ~50km MERRA-2 single-level
 
 
 def _daily_mean_temperature(day_offset, start, region):
-    # Mean 2m air temperature (K) over the region for one day
+    # Mean, min and max 2m air temperature (K) for one day (min / max are hourly, per pixel), averaged over the region
     day = start.advance(day_offset, 'day')
     image = (ee.ImageCollection(MERRA2_COLLECTION)
              .filterDate(day, day.advance(1, 'day'))
              .select('T2M')
-             .mean())
+             .reduce(ee.Reducer.mean().combine(ee.Reducer.minMax(), sharedInputs=True)))
     mean = image.reduceRegion(ee.Reducer.mean(), region, scale=50000)
-    return ee.Feature(None, {'date': day.format('YYYY-MM-dd'), 't2m_k': mean.get('T2M')})
+    return ee.Feature(None, {'date': day.format('YYYY-MM-dd'), 't2m_k': mean.get('T2M_mean'),
+                             't2m_min_k': mean.get('T2M_min'), 't2m_max_k': mean.get('T2M_max')})
 
 
 def load_temperature_data(start_date: dt.date, end_date: dt.date, bbox=NSW_BBOX):
@@ -129,6 +130,8 @@ def load_temperature_data(start_date: dt.date, end_date: dt.date, bbox=NSW_BBOX)
     df = pd.DataFrame([f['properties'] for f in features])
     df['date'] = pd.to_datetime(df['date'])
     df['t2m_c'] = df['t2m_k'] - 273.15
+    df['t2m_min_c'] = df['t2m_min_k'] - 273.15
+    df['t2m_max_c'] = df['t2m_max_k'] - 273.15
     return df
 
 

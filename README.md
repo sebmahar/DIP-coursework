@@ -15,7 +15,7 @@ The pipeline uses private functions as helpers and public functions to be called
 Monthly 500 m pixel burned area, summed to a total km² over the region.
 
 ### Dataset \#3: MERRA-2 air temperature (instead of GLDAS)
-Hourly 50 km pixel 2 m height air temperature, averaged to daily over the region. Chosen over GLDAS as I think air temperature is far more relevant than surface temperature.
+Hourly 50 km pixel 2 m height air temperature, as daily mean, min and max (per pixel), averaged over the region. Chosen over GLDAS as I think air temperature is far more relevant than surface temperature.
 
 ### Dataset \#4: IMERG rainfall (recommended)
 Half-hourly 10 km pixel precipitation, converted to daily totals (mm) over the region.
