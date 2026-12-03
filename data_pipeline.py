@@ -19,7 +19,7 @@ firms_map_key = os.getenv('FIRMS_MAP_KEY')
 
 FIRMS_SOURCES = [
  'MODIS_SP', 'VIIRS_SNPP_SP', 'VIIRS_NOAA20_SP', 'VIIRS_NOAA21_SP'
-] # Relevant sources for Australia. Each also has a NRT (near real-time) version, which could be included later.
+] # Relevant sources for Australia. Each also has a NRT (near real-time) version, could be used later.
 
 FIRMS_MAX_DAY_RANGE = 5  # API limit on days per request
 
@@ -167,20 +167,15 @@ def load_rainfall_data(start_date: dt.date, end_date: dt.date, bbox=NSW_BBOX):
 # Next, MERRA-2 wind data (same collection as temperature, kept separate for consistency)
 
 
-def _wind_speed(image):
-    # Hourly 10m wind speed (m/s) from the eastward (U) and northward (V) components
-    return image.expression('sqrt(u**2 + v**2)', {'u': image.select('U10M'), 'v': image.select('V10M')}).rename('wind')
-
-
 def _daily_mean_wind(day_offset, start, region):
-    # Mean 10m wind speed (m/s) over the region for one day
+    # Mean 10m eastward (U) and northward (V) wind components (m/s) over the region for one day
     day = start.advance(day_offset, 'day')
     image = (ee.ImageCollection(MERRA2_COLLECTION)
              .filterDate(day, day.advance(1, 'day'))
-             .map(_wind_speed)
+             .select(['U10M', 'V10M'])
              .mean())
     mean = image.reduceRegion(ee.Reducer.mean(), region, scale=50000)
-    return ee.Feature(None, {'date': day.format('YYYY-MM-dd'), 'wind_ms': mean.get('wind')})
+    return ee.Feature(None, {'date': day.format('YYYY-MM-dd'), 'u10m_ms': mean.get('U10M'), 'v10m_ms': mean.get('V10M')})
 
 
 def load_wind_data(start_date: dt.date, end_date: dt.date, bbox=NSW_BBOX):
