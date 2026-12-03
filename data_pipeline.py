@@ -167,15 +167,23 @@ def load_rainfall_data(start_date: dt.date, end_date: dt.date, bbox=NSW_BBOX):
 # Next, MERRA-2 wind data (same collection as temperature, kept separate for consistency)
 
 
+def _wind_speed(image):
+    # Hourly 10m wind speed (m/s) from the components, kept alongside them
+    speed = image.expression('sqrt(u**2 + v**2)', {'u': image.select('U10M'), 'v': image.select('V10M')}).rename('speed')
+    return image.select(['U10M', 'V10M']).addBands(speed)
+
+
 def _daily_mean_wind(day_offset, start, region):
-    # Mean 10m eastward (U) and northward (V) wind components (m/s) over the region for one day
+    # Mean 10m eastward (U) and northward (V) wind components and speed (m/s) over the region for one day
+    # Speed is built hourly then averaged (averaging components first would cancel out changes in direction)
     day = start.advance(day_offset, 'day')
     image = (ee.ImageCollection(MERRA2_COLLECTION)
              .filterDate(day, day.advance(1, 'day'))
-             .select(['U10M', 'V10M'])
+             .map(_wind_speed)
              .mean())
     mean = image.reduceRegion(ee.Reducer.mean(), region, scale=50000)
-    return ee.Feature(None, {'date': day.format('YYYY-MM-dd'), 'u10m_ms': mean.get('U10M'), 'v10m_ms': mean.get('V10M')})
+    return ee.Feature(None, {'date': day.format('YYYY-MM-dd'), 'u10m_ms': mean.get('U10M'), 'v10m_ms': mean.get('V10M'),
+                             'speed_ms': mean.get('speed')})
 
 
 def load_wind_data(start_date: dt.date, end_date: dt.date, bbox=NSW_BBOX):

@@ -21,7 +21,7 @@ Hourly 50 km pixel 2 m height air temperature, averaged to daily over the region
 Half-hourly 10 km pixel precipitation, converted to daily totals (mm) over the region.
 
 ### Dataset \#5: MERRA-2 wind (recommended)
-Hourly 10 m wind velocity as east / north components (rather than scalar speed, so direction is kept), averaged to daily over the region.
+Hourly 10 m wind velocity as east / north components (so direction is kept), plus scalar speed. All averaged to daily over the region. Speed worked out per hour then averaged, so that components don't cancel out.
 
 ### Dataset \#6: MERRA-2 humidity (instead of GLDAS)
 Specific humidity, plus relative humidity derived hourly from it (with temperature and pressure), averaged to daily. Chosen over GLDAS soil moisture since I think air humidity is more relevant, and it keeps the same model across the data (which I think GLDAS does not).

@@ -59,7 +59,7 @@ def test_wind_data_fetch():
     end_date = dt.date(2025, 12, 25)
     data = load_wind_data(start_date, end_date)
     assert not data.empty, "Wind data fetch returned an empty DataFrame."
-    assert 'date' in data.columns and 'u10m_ms' in data.columns and 'v10m_ms' in data.columns, "Wind data missing expected columns."
+    assert 'date' in data.columns and 'u10m_ms' in data.columns and 'v10m_ms' in data.columns and 'speed_ms' in data.columns, "Wind data missing expected columns."
 
 def test_humidity_data_fetch():
     start_date = dt.date(2025, 12, 24)
