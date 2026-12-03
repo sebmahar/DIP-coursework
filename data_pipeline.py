@@ -198,3 +198,45 @@ def load_wind_data(start_date: dt.date, end_date: dt.date, bbox=NSW_BBOX):
     df['date'] = pd.to_datetime(df['date'])
     return df
 
+
+# Next, MERRA-2 humidity data (same collection again). Only specific humidity is provided,
+# so relative humidity is derived hourly from it... I think both might be useful.
+
+# I'm using this instead of GLDAS because I think air humidity is far more relevant than soil moisture,
+# and because the model is the same for the whole dataset.
+
+
+def _relative_humidity(image):
+    # Hourly 2m height relative humidity (%) from specific humidity (kg/kg), air temperature (K) and surface pressure (Pa)
+    # Vapour pressure e = q*p / (0.622 + 0.378*q), saturation vapour pressure from the 'Bolton' formula.
+    rh = image.expression(
+        '100 * (q * p / (0.622 + 0.378 * q)) / (611.2 * exp(17.67 * (t - 273.15) / (t - 29.65)))',
+        {'q': image.select('QV2M'), 't': image.select('T2M'), 'p': image.select('PS')}).rename('rh')
+    return image.select('QV2M').addBands(rh)
+
+
+def _daily_mean_humidity(day_offset, start, region):
+    # Mean 2m specific and relative humidity over the region for one day
+    day = start.advance(day_offset, 'day')
+    image = (ee.ImageCollection(MERRA2_COLLECTION)
+             .filterDate(day, day.advance(1, 'day'))
+             .map(_relative_humidity)
+             .mean())
+    mean = image.reduceRegion(ee.Reducer.mean(), region, scale=50000)
+    return ee.Feature(None, {'date': day.format('YYYY-MM-dd'), 'qv2m_kgkg': mean.get('QV2M'), 'rh_pct': mean.get('rh')})
+
+
+def load_humidity_data(start_date: dt.date, end_date: dt.date, bbox=NSW_BBOX):
+    ee.Initialize(EE_CREDS, project=EE_PROJECT)
+    region = ee.Geometry.Rectangle(list(bbox))
+    start = ee.Date(str(start_date))
+    n_days = (end_date - start_date).days + 1
+
+    days = ee.List.sequence(0, n_days - 1)
+    features = ee.FeatureCollection(days.map(lambda d: _daily_mean_humidity(d, start, region))).getInfo()['features']
+    if not features:
+        return pd.DataFrame()
+
+    df = pd.DataFrame([f['properties'] for f in features])
+    df['date'] = pd.to_datetime(df['date'])
+    return df
