@@ -179,7 +179,7 @@ FIRMS_SOURCES = [
 
 FIRMS_MAX_DAY_RANGE = 5  # API limit on days per request (it rejects more with 'Expects [1..5]')
 # The map key has a limit of 5000 'transactions' per 10 minutes, which I keep hitting, so adding a delay.
-FIRMS_PAUSE_S = 3
+FIRMS_PAUSE_S = 0.5
 
 
 def _redact_key(text: str):
