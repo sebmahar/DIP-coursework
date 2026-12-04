@@ -162,5 +162,7 @@ def test_download_year_failure_is_reported(tmp_path, monkeypatch, capsys):
     monkeypatch.setitem(dp.WEATHER_DATASETS, 'temperature', broken)
     failed = download_year(2019, ['temperature', 'burned_area'], tmp_path)
     assert failed == ['temperature'], f"Expected only temperature to fail, got {failed}"
-    assert 'ERROR: 2019 temperature failed' in capsys.readouterr().err, "Failure not reported on stderr."
+    output = capsys.readouterr()
+    assert 'ERROR: 2019 temperature failed' in output.err, "Failure not reported on stderr."
+    assert '2019 temperature: FAILED' in output.out, "Failure not marked in stdout."
     assert (tmp_path / 'burned_area.csv').exists(), "The other dataset wasn't saved."

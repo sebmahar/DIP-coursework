@@ -178,6 +178,8 @@ FIRMS_SOURCES = [
 ] # Relevant sources for Australia. Each also has a NRT (near real-time) version, could be used later.
 
 FIRMS_MAX_DAY_RANGE = 5  # API limit on days per request (it rejects more with 'Expects [1..5]')
+# The map key has a limit of 5000 'transactions' per 10 minutes, which I keep hitting, so adding a delay.
+FIRMS_PAUSE_S = 3
 
 
 def _redact_key(text: str):
@@ -233,6 +235,7 @@ def load_firms_data(start_date: dt.date, end_date: dt.date, source='all', grid=N
         while chunk_start <= end_date:
             day_range = min(FIRMS_MAX_DAY_RANGE, (end_date - chunk_start).days + 1)
             chunk = _fetch_firms_chunk(src, bbox, day_range, chunk_start)
+            time.sleep(FIRMS_PAUSE_S)
             if not chunk.empty:
                 chunk['source'] = src
                 frames.append(chunk)
@@ -431,6 +434,7 @@ def download_year(year: int, datasets='all', out_dir=TRAINING_DIR, firms_source=
                 _save_burned_area(df, out_dir / 'burned_area.csv')
             print(f"{year} {dataset}: {len(df)} rows in {time.time() - started:.0f} s", flush=True)
         except Exception as error:
+            print(f"{year} {dataset}: FAILED after {time.time() - started:.0f} s (error in stderr)", flush=True)
             print(f"ERROR: {year} {dataset} failed: {type(error).__name__}: {_redact_key(str(error))}",
                   file=sys.stderr, flush=True)
             failed.append(dataset)
