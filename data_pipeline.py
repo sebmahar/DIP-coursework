@@ -4,6 +4,8 @@ import numpy as np
 import shapely
 import datetime as dt
 import functools
+import sys
+import time
 import io
 import requests
 import os
@@ -13,7 +15,7 @@ import json
 import ee
 
 
-load_dotenv()
+load_dotenv(Path(__file__).parent / '.env')  # explicit path, so it works wherever the script is run from (e.g. Slurm)
 
 DATA_DIR = Path(__file__).parent / 'data'
 
@@ -129,7 +131,10 @@ def _grid_to_ee(grid):
 def _reduce_daily_to_grid(daily_image, start_date: dt.date, end_date: dt.date, grid, projection):
     # Builds one image per day with daily_image(day), takes the mean of each band in every grid cell
     # (on the source's own pixel grid, so MERRA-2 cells are exactly one pixel), and returns a long
-    # DataFrame with one row per (date, cell_id). computeFeatures pages, so large ranges are fine.
+    # DataFrame with one row per (date, cell_id).
+    # The days are stacked as bands of ONE image ('<index>_<YYYYMMDD>_<band>') and reduced once: reducing each
+    # day separately runs one aggregation per day, and Earth Engine rejects that ('Too many concurrent
+    # aggregations') for anything over a few days. A year is ~7 s this way.
     if grid is None:
         grid = _region_grid()
     _ee_init()
@@ -137,23 +142,30 @@ def _reduce_daily_to_grid(daily_image, start_date: dt.date, end_date: dt.date, g
     start = ee.Date(str(start_date))
     n_days = (end_date - start_date).days + 1
 
-    def per_day(day_offset):
+    def day_bands(day_offset):
         day = start.advance(day_offset, 'day')
         image = daily_image(day)
-        reduced = image.reduceRegions(collection=cells, reducer=ee.Reducer.mean().forEachBand(image),
-                                      crs=projection['crs'], crsTransform=projection['transform'])
-        return reduced.map(lambda f: f.set('date', day.format('YYYY-MM-dd')).setGeometry(None))
+        return image.rename(image.bandNames().map(lambda band: day.format('YYYYMMdd').cat('_').cat(band)))
 
-    features = ee.FeatureCollection(ee.List.sequence(0, n_days - 1).map(per_day)).flatten()
-    df = ee.data.computeFeatures({'expression': features, 'fileFormat': 'PANDAS_DATAFRAME'})
-    if df.empty:
+    stack = ee.ImageCollection(ee.List.sequence(0, n_days - 1).map(day_bands)).toBands()
+    reduced = stack.reduceRegions(collection=cells, reducer=ee.Reducer.mean().forEachBand(stack),
+                                  crs=projection['crs'], crsTransform=projection['transform'])
+    wide = ee.data.computeFeatures({'expression': reduced.map(lambda f: f.setGeometry(None)),
+                                    'fileFormat': 'PANDAS_DATAFRAME'})
+    wide = wide.drop(columns=['geo'], errors='ignore')
+    if wide.empty or len(wide.columns) == 1:  # only cell_id: no data at all in the range
         return pd.DataFrame()
 
-    df = df.drop(columns=['geo'], errors='ignore')
-    df['date'] = pd.to_datetime(df['date'])
-    df['cell_id'] = df['cell_id'].astype(int)
-    first = ['date', 'cell_id']
-    return df[first + [c for c in df.columns if c not in first]].sort_values(first, ignore_index=True)
+    long = wide.melt(id_vars='cell_id', var_name='key', value_name='value')
+    key = long['key'].str.split('_', n=2, expand=True)  # band names can contain '_', so split twice only
+    long['date'], long['band'] = pd.to_datetime(key[1], format='%Y%m%d'), key[2]
+    df = long.pivot(index=['date', 'cell_id'], columns='band', values='value')
+
+    # Every (date, cell) row, even for days with no data (left as NaN)
+    dates = pd.date_range(start_date, end_date, freq='D')
+    df = df.reindex(pd.MultiIndex.from_product([dates, grid['cell_id'].astype(int)], names=['date', 'cell_id']))
+    df.columns.name = None
+    return df.reset_index()
 
 
 # FIRMS wildfire data
@@ -185,7 +197,7 @@ def _fetch_firms_chunk(source: str, bbox: tuple, day_range: int, date: dt.date):
         raise ConnectionError(f"FIRMS request failed ({request}): {_redact_key(str(error))}") from None
     if not response.ok:
         raise requests.HTTPError(f"FIRMS returned {response.status_code} ({request}): "
-                                 f"{_redact_key(response.text.strip())}")
+                                 f"{_redact_key(response.text.strip())}", response=response)
     text = response.text
 
     return pd.read_csv(io.StringIO(text))
@@ -356,3 +368,70 @@ def _daily_humidity(day):
 def load_humidity_data(start_date: dt.date, end_date: dt.date, grid=None):
     df = _reduce_daily_to_grid(_daily_humidity, start_date, end_date, grid, _projection(MERRA2_COLLECTION, 'QV2M'))
     return df.rename(columns={'QV2M': 'qv2m_kgkg', 'rh': 'rh_pct'})
+
+
+# Downloading training data, one year at a time. Each dataset is fetched separately: if one fails, the error
+# is printed to stderr and the rest are still saved, so a failed one can be rerun on its own later.
+#   weather_<year>.parquet   temperature, rainfall, wind and humidity, one row per (date, cell_id)
+#   firms_<year>.parquet     fire detections (MODIS only by default), with the cell_id of each
+#   burned_area.csv          monthly burned area (km^2) for the region polygon, every year in one file
+
+TRAINING_DIR = DATA_DIR / 'training'
+WEATHER_DATASETS = {'temperature': load_temperature_data, 'rainfall': load_rainfall_data,
+                    'wind': load_wind_data, 'humidity': load_humidity_data}
+DATASETS = [*WEATHER_DATASETS, 'firms', 'burned_area']
+
+
+def _save_weather(df, path: Path):
+    # Adds these columns to the year's weather file (replacing any with the same name), so one dataset can be redone
+    if path.exists():
+        old = pd.read_parquet(path)
+        old = old.drop(columns=[c for c in df.columns if c not in ('date', 'cell_id')], errors='ignore')
+        df = old.merge(df, on=['date', 'cell_id'], how='outer')
+    df.to_parquet(path, index=False)
+
+
+def _save_burned_area(df, path: Path):
+    # One CSV for all years: only months not already in the file are added
+    if path.exists():
+        old = pd.read_csv(path, parse_dates=['date'])
+        df = pd.concat([old, df[~df['date'].isin(old['date'])]])
+    df.sort_values('date')[['date', 'burned_km2']].to_csv(path, index=False)
+
+
+def download_year(year: int, datasets='all', out_dir=TRAINING_DIR, firms_source='MODIS_SP'):
+    # Downloads one year of each dataset (default: all of them) into out_dir. Returns the datasets that failed.
+    datasets = DATASETS if datasets == 'all' else list(datasets)
+    unknown = set(datasets) - set(DATASETS)
+    if unknown:
+        raise ValueError(f"Unknown datasets: {sorted(unknown)}, choose from {DATASETS}")
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    start_date, end_date = dt.date(year, 1, 1), dt.date(year, 12, 31)
+
+    failed = []
+    for dataset in datasets:
+        print(f"{year} {dataset}: downloading...", flush=True)
+        started = time.time()
+        try:
+            if dataset in WEATHER_DATASETS:
+                df = WEATHER_DATASETS[dataset](start_date, end_date)
+            elif dataset == 'firms':
+                df = load_firms_data(start_date, end_date, source=firms_source)
+            else:
+                df = load_burned_area_data(start_date, end_date)
+            if df.empty:
+                raise ValueError("no data returned")
+
+            if dataset in WEATHER_DATASETS:
+                _save_weather(df, out_dir / f'weather_{year}.parquet')
+            elif dataset == 'firms':
+                df.to_parquet(out_dir / f'firms_{year}.parquet', index=False)
+            else:
+                _save_burned_area(df, out_dir / 'burned_area.csv')
+            print(f"{year} {dataset}: {len(df)} rows in {time.time() - started:.0f} s", flush=True)
+        except Exception as error:
+            print(f"ERROR: {year} {dataset} failed: {type(error).__name__}: {_redact_key(str(error))}",
+                  file=sys.stderr, flush=True)
+            failed.append(dataset)
+    return failed

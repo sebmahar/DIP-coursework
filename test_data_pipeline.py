@@ -105,3 +105,62 @@ def test_humidity_data_fetch():
     end_date = dt.date(2025, 12, 25)
     data = load_humidity_data(start_date, end_date)
     _check_gridded(data, start_date, end_date, ['qv2m_kgkg', 'rh_pct'])
+
+def test_weather_month_fetch():
+    # A month in one go: reducing each day separately used to fail with 'Too many concurrent aggregations'
+    start_date = dt.date(2019, 12, 1)
+    end_date = dt.date(2019, 12, 31)
+    _check_gridded(load_temperature_data(start_date, end_date), start_date, end_date, ['t2m_c'])
+    _check_gridded(load_rainfall_data(start_date, end_date), start_date, end_date, ['rain_mm'])
+
+def test_rainfall_single_day_fetch():
+    # edge case test: One day of a one-band dataset is a one-band stack.
+    day = dt.date(2019, 12, 31)
+    _check_gridded(load_rainfall_data(day, day), day, day, ['rain_mm'])
+
+
+# download_year
+
+def test_download_year(tmp_path):
+    import pandas as pd
+    n_cells = len(load_region_grid())
+    failed = download_year(2019, ['temperature', 'rainfall', 'burned_area'], tmp_path)
+    assert failed == [], f"Datasets failed: {failed}"
+    weather = pd.read_parquet(tmp_path / 'weather_2019.parquet')
+    _check_gridded(weather, dt.date(2019, 1, 1), dt.date(2019, 12, 31), ['t2m_c', 'rain_mm'])
+    assert len(pd.read_csv(tmp_path / 'burned_area.csv')) == 12, "Expected 12 months of burned area."
+
+    # Redoing one dataset adds its columns to the year's weather file, keeping the others
+    assert download_year(2019, ['wind'], tmp_path) == []
+    weather = pd.read_parquet(tmp_path / 'weather_2019.parquet')
+    _check_gridded(weather, dt.date(2019, 1, 1), dt.date(2019, 12, 31), ['t2m_c', 'rain_mm', 'speed_ms'])
+
+    # Redoing burned area doesn't add months that are already there
+    assert download_year(2019, ['burned_area'], tmp_path) == []
+    assert len(pd.read_csv(tmp_path / 'burned_area.csv')) == 12, "Burned area months duplicated."
+
+def test_save_burned_area_adds_only_new_months(tmp_path):
+    import pandas as pd
+    import data_pipeline as dp
+    path = tmp_path / 'burned_area.csv'
+    dp._save_burned_area(pd.DataFrame({'date': pd.to_datetime(['2019-01-01', '2019-02-01']), 'burned_km2': [1.0, 2.0]}), path)
+    dp._save_burned_area(pd.DataFrame({'date': pd.to_datetime(['2019-02-01', '2019-03-01']), 'burned_km2': [99.0, 3.0]}), path)
+    saved = pd.read_csv(path)
+    assert list(saved['date']) == ['2019-01-01', '2019-02-01', '2019-03-01'], "Months missing, duplicated or unsorted."
+    assert list(saved['burned_km2']) == [1.0, 2.0, 3.0], "An existing month was overwritten."
+
+def test_download_year_firms(tmp_path):
+    import pandas as pd
+    assert download_year(2019, ['firms'], tmp_path) == []
+    fires = pd.read_parquet(tmp_path / 'firms_2019.parquet')
+    assert (fires['acq_date'].dt.year == 2019).all() and (fires['source'] == 'MODIS_SP').all(), "Wrong FIRMS data."
+
+def test_download_year_failure_is_reported(tmp_path, monkeypatch, capsys):
+    import data_pipeline as dp
+    def broken(*args, **kwargs):
+        raise RuntimeError("simulated failure")
+    monkeypatch.setitem(dp.WEATHER_DATASETS, 'temperature', broken)
+    failed = download_year(2019, ['temperature', 'burned_area'], tmp_path)
+    assert failed == ['temperature'], f"Expected only temperature to fail, got {failed}"
+    assert 'ERROR: 2019 temperature failed' in capsys.readouterr().err, "Failure not reported on stderr."
+    assert (tmp_path / 'burned_area.csv').exists(), "The other dataset wasn't saved."

@@ -40,3 +40,15 @@ Hourly 10 m height 50 km pixel wind velocity as east / north components (so dire
 Specific humidity on 50 km pixels, plus relative humidity derived hourly from it (with temperature and pressure), averaged to daily per grid cell. Chosen over GLDAS soil moisture since I think air humidity is more relevant, and it keeps the same model across the data (which I think GLDAS does not).
 
 
+
+## Downloading training data:
+
+`download_year(year, datasets='all')` downloads one year of every dataset (or just the ones listed) into `data/training/`:
+
+- `weather_<year>.parquet`: temperature, rainfall, wind and humidity, one row per (date, cell_id).
+- `firms_<year>.parquet`: fire detections (MODIS only by default), with the cell each falls in.
+- `burned_area.csv`: monthly burned area (km²), all years in one file.
+
+Each dataset is fetched separately. If one fails, an error goes to stderr and the others are still saved, and it returns the list of failed datasets. Rerunning a single dataset adds or replaces just its part of the files.
+
+`download_training_data.py` is a runner file for this.
