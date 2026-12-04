@@ -168,11 +168,24 @@ FIRMS_SOURCES = [
 FIRMS_MAX_DAY_RANGE = 5  # API limit on days per request (it rejects more with 'Expects [1..5]')
 
 
+def _redact_key(text: str):
+    # Hide the FIRMS map key in any text that might be shown (it's part of every request URL)
+    return text.replace(firms_map_key, '<FIRMS_MAP_KEY>') if firms_map_key else text
+
+
 def _fetch_firms_chunk(source: str, bbox: tuple, day_range: int, date: dt.date):
+    # requests' own error messages include the URL, which contains the map key, so they are replaced
+    # with messages that don't ('from None' also hides the original exception in tracebacks)
     area = ','.join(str(c) for c in bbox)
     url = f"{firms_api_url}/area/csv/{firms_map_key}/{source}/{area}/{day_range}/{date:%Y-%m-%d}"
-    response = requests.get(url, timeout=60)
-    response.raise_for_status()
+    request = f"{source}, {day_range} day(s) from {date:%Y-%m-%d}"
+    try:
+        response = requests.get(url, timeout=60)
+    except requests.RequestException as error:
+        raise ConnectionError(f"FIRMS request failed ({request}): {_redact_key(str(error))}") from None
+    if not response.ok:
+        raise requests.HTTPError(f"FIRMS returned {response.status_code} ({request}): "
+                                 f"{_redact_key(response.text.strip())}")
     text = response.text
 
     return pd.read_csv(io.StringIO(text))

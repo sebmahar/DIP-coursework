@@ -45,9 +45,13 @@ def test_region_grid():
     assert abs(shapely.area(grid.geometry.union_all()) - areas.sum()) < 1e-9, "Grid cells overlap."
 
 def test_firms_api_key():
+    # The key is in the URL, and requests' error messages include the URL, so they are replaced
     url = "https://firms.modaps.eosdis.nasa.gov/mapserver/mapkey_status/?MAP_KEY=" + firms_map_key
-    response = requests.get(url)
-    assert response.status_code == 200, "API key is invalid or request failed."
+    try:
+        status_code = requests.get(url, timeout=60).status_code
+    except requests.RequestException as error:
+        status_code = f"no response ({type(error).__name__})"
+    assert status_code == 200, f"API key is invalid or request failed: {status_code}"
 
 def test_firms_data_fetch():
     # One full request's worth of days, to check the API accepts FIRMS_MAX_DAY_RANGE
